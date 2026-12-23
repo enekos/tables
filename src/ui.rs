@@ -799,7 +799,7 @@ fn toolbar(app: &App, t: &Theme, lights: f32) -> El {
     let format_name = match app.shown_format() {
         Format::Auto => "Automatic",
         Format::Number => "Number",
-        Format::Currency => "Currency",
+        Format::Currency(_) => "Currency",
         Format::Percent => "Percent",
         Format::Date => "Date",
         Format::Text => "Plain Text",

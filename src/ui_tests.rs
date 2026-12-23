@@ -299,6 +299,19 @@ fn a_column_drags_wider_and_undoes_in_one_step() {
 }
 
 #[test]
+fn a_currency_is_picked_from_the_format_menu() {
+    let mut w = Window::blank();
+    w.keys("5\n");
+    w.click_cell("A1");
+    if rune::popup_menu_supported() {
+        w.click("format");
+        w.rt.resolve_popup(Some("currency:EUR")).unwrap();
+        w.frames(2);
+        assert_eq!(w.shown("A1"), "€5.00");
+    }
+}
+
+#[test]
 fn a_menu_command_and_a_colour_apply_to_the_whole_selection() {
     let mut w = Window::blank();
     w.keys("0.5\n0.25\n");

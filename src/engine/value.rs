@@ -151,19 +151,150 @@ impl Value {
     }
 }
 
-/// How a number is shown.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Currency {
+    #[default]
+    Usd,
+    Eur,
+    Gbp,
+    Jpy,
+    Cad,
+    Aud,
+    Chf,
+}
+
+impl Currency {
+    pub const ALL: [Self; 7] = [
+        Self::Usd,
+        Self::Eur,
+        Self::Gbp,
+        Self::Jpy,
+        Self::Cad,
+        Self::Aud,
+        Self::Chf,
+    ];
+
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Usd => "USD",
+            Self::Eur => "EUR",
+            Self::Gbp => "GBP",
+            Self::Jpy => "JPY",
+            Self::Cad => "CAD",
+            Self::Aud => "AUD",
+            Self::Chf => "CHF",
+        }
+    }
+
+    pub fn from_code(code: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|c| c.code().eq_ignore_ascii_case(code))
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Usd => "US Dollar",
+            Self::Eur => "Euro",
+            Self::Gbp => "British Pound",
+            Self::Jpy => "Japanese Yen",
+            Self::Cad => "Canadian Dollar",
+            Self::Aud => "Australian Dollar",
+            Self::Chf => "Swiss Franc",
+        }
+    }
+
+    pub fn symbol(self) -> &'static str {
+        match self {
+            Self::Usd => "$",
+            Self::Eur => "€",
+            Self::Gbp => "£",
+            Self::Jpy => "¥",
+            Self::Cad => "CA$",
+            Self::Aud => "A$",
+            Self::Chf => "CHF",
+        }
+    }
+
+    fn decimals(self) -> usize {
+        if self == Self::Jpy { 0 } else { 2 }
+    }
+
+    /// Takes the symbol off either end of an amount, as in `€12` and `12 €`.
+    fn strip(s: &str) -> Option<(Self, &str)> {
+        Self::ALL
+            .into_iter()
+            .filter_map(|c| {
+                let rest = (s.strip_prefix(c.symbol()).map(str::trim_start))
+                    .or_else(|| s.strip_suffix(c.symbol()).map(str::trim_end))?;
+                Some((c, rest))
+            })
+            // `5 CA$` also ends in the symbols `A$` and `$`.
+            .max_by_key(|(c, _)| c.symbol().len())
+    }
+}
+
+/// How a number is shown, saved by name.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
 pub enum Format {
     #[default]
     Auto,
     Number,
-    Currency,
+    Currency(Currency),
     Percent,
     Date,
     Text,
 }
 
-/// What typed text means: `$1,200` is a number shown as currency, `12%` is 0.12 as a percentage.
+impl Format {
+    pub fn all() -> impl Iterator<Item = Self> {
+        [Self::Auto, Self::Number]
+            .into_iter()
+            .chain(Currency::ALL.map(Self::Currency))
+            .chain([Self::Percent, Self::Date, Self::Text])
+    }
+
+    pub fn name(self) -> String {
+        match self {
+            // Dollars go by the name they had when they were the only currency.
+            Self::Currency(Currency::Usd) => "Currency".into(),
+            Self::Currency(c) => format!("Currency {}", c.code()),
+            named => format!("{named:?}"),
+        }
+    }
+
+    /// The format of two numbers taken together: the first one's, unless they are in different
+    /// currencies.
+    pub fn and(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Auto, f) => f,
+            (Self::Currency(a), Self::Currency(b)) if a != b => Self::Number,
+            (f, _) => f,
+        }
+    }
+}
+
+impl From<Format> for String {
+    fn from(f: Format) -> Self {
+        f.name()
+    }
+}
+
+impl TryFrom<String> for Format {
+    type Error = String;
+
+    fn try_from(s: String) -> Result<Self, String> {
+        if s == "Currency USD" {
+            return Ok(Self::Currency(Currency::Usd));
+        }
+        Self::all()
+            .find(|f| f.name() == s)
+            .ok_or_else(|| format!("{s:?} isn’t a format. Use one like Number or Currency EUR."))
+    }
+}
+
+/// What typed text means: `$1,200` and `1,200 €` are numbers shown as currency, `12%` is 0.12 as a percentage.
 pub fn parse_literal(input: &str) -> (Value, Format) {
     let s = input.trim();
     if s.is_empty() {
@@ -186,23 +317,23 @@ pub fn parse_literal(input: &str) -> (Value, Format) {
         Some(rest) => (true, rest),
         None => (false, s.strip_prefix('+').unwrap_or(s)),
     };
-    let (currency, rest) = match rest.strip_prefix('$') {
-        Some(rest) => (true, rest),
-        None => (false, rest),
+    let (currency, rest) = match Currency::strip(rest) {
+        Some((currency, rest)) => (Some(currency), rest),
+        None => (None, rest),
     };
     let (neg, rest) = match rest.strip_prefix('-') {
-        Some(rest) if currency && !neg => (true, rest),
+        Some(rest) if currency.is_some() && !neg => (true, rest),
         _ => (neg, rest),
     };
     let (percent, digits) = match rest.strip_suffix('%') {
-        Some(d) if !currency => (true, d.trim_end()),
+        Some(d) if currency.is_none() => (true, d.trim_end()),
         _ => (false, rest),
     };
     if let Some(n) = parse_number(digits) {
         let n = if neg { -n } else { n };
         let n = if percent { n / 100.0 } else { n };
         let format = match (currency, percent) {
-            (true, _) => Format::Currency,
+            (Some(c), _) => Format::Currency(c),
             (_, true) => Format::Percent,
             _ if digits.contains(',') => Format::Number,
             _ => Format::Auto,
@@ -356,12 +487,14 @@ pub fn display(v: &Value, format: Format, decimals: Option<u8>) -> String {
                 }
             }
         },
-        Format::Currency => {
-            let s = grouped(n, places(2));
-            match s.strip_prefix('-') {
-                Some(s) => format!("-${s}"),
-                None => format!("${s}"),
-            }
+        Format::Currency(c) => {
+            let s = grouped(n, places(c.decimals()));
+            let (sign, s) = match s.strip_prefix('-') {
+                Some(s) => ("-", s),
+                None => ("", s.as_str()),
+            };
+            let space = if c == Currency::Chf { " " } else { "" };
+            format!("{sign}{}{space}{s}", c.symbol())
         }
         Format::Percent => {
             let p = n * 100.0;

@@ -14,7 +14,7 @@ use super::eval::{Computed, Env, Values};
 use super::parse::{self, Expr};
 use super::refs::{MAX_COLS, MAX_ROWS, Pos, Rect, Splice};
 use super::tailwind::{HUES, STEPS};
-use super::value::{self, ErrorKind, Format, Value};
+use super::value::{self, Currency, ErrorKind, Format, Value};
 
 /// A cell's colour, saved by name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -265,6 +265,10 @@ impl Sheet {
             }
             if cell.style.format == Format::Auto
                 || (format == Format::Date && cell.style.format != Format::Date)
+                || matches!(
+                    (format, cell.style.format),
+                    (Format::Currency(_), Format::Currency(_))
+                )
             {
                 cell.style.format = format;
             }
@@ -704,18 +708,20 @@ impl Calc {
                 });
                 formulas.insert(*p, f.clone());
             } else if !cell.input.is_empty() {
-                let value = if cell.style.format == Format::Text {
+                let mut format = cell.style.format;
+                let value = if format == Format::Text {
                     Value::text(cell.input.clone())
                 } else {
-                    value::parse_literal(&cell.input).0
+                    let (value, typed) = value::parse_literal(&cell.input);
+                    // `€12` saved while only dollars were read as money has no format of its own.
+                    if format == Format::Auto
+                        && matches!(typed, Format::Currency(c) if c != Currency::Usd)
+                    {
+                        format = typed;
+                    }
+                    value
                 };
-                self.values.insert(
-                    *p,
-                    Computed {
-                        value,
-                        format: cell.style.format,
-                    },
-                );
+                self.values.insert(*p, Computed { value, format });
             }
         }
         self.parsed = parsed;
@@ -805,9 +811,7 @@ impl Calc {
                     Value::Num(n) => {
                         s.sum += n;
                         s.numbers += 1;
-                        if s.format == Format::Auto {
-                            s.format = v.format;
-                        }
+                        s.format = s.format.and(v.format);
                     }
                     Value::Empty => continue,
                     _ => {}

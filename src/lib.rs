@@ -26,6 +26,8 @@ mod ui_tests;
 mod update;
 
 use app::App;
+#[cfg(not(target_arch = "wasm32"))]
+use engine::Currency;
 use rune::{AppSpec, Titlebar, Tx};
 #[cfg(not(target_arch = "wasm32"))]
 use rune::{MenuItem, Shortcut};
@@ -82,6 +84,15 @@ fn menus() -> Vec<MenuItem<App>> {
             }
         }};
     }
+    let currencies = Currency::ALL.map(|c| {
+        let id = format!("currency:{}", c.code());
+        let title = format!("{} ({})", c.name(), c.symbol());
+        let command = id.clone();
+        MenuItem::with_action(title, move |s: &mut App, tx: &mut Tx| {
+            s.command(&command, tx);
+        })
+        .id(id)
+    });
     let items = vec![
         item!("File", "New Table", "new", "cmd+n"),
         item!("File", "Import CSV…", "import", "cmd+o"),
@@ -94,7 +105,7 @@ fn menus() -> Vec<MenuItem<App>> {
         MenuItem::separator().menu("Format"),
         item!("Format", "Automatic", "auto"),
         item!("Format", "Number", "number"),
-        item!("Format", "Currency", "currency"),
+        MenuItem::submenu("Currency", currencies).menu("Format"),
         item!("Format", "Percent", "percent"),
         item!("Format", "Date", "date"),
         item!("Format", "Plain Text", "text"),

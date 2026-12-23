@@ -5,7 +5,7 @@ use rune::{Key, KeyEvent, PopupItem, PopupMenu, Tx};
 use crate::app::{App, Clip, Popover};
 use crate::edit::Place;
 use crate::engine::{
-    Cell, Format, HAlign, Pos, Rect, Splice, Style, Tint, Value, col_name, delimited,
+    Cell, Currency, Format, HAlign, Pos, Rect, Splice, Style, Tint, Value, col_name, delimited,
 };
 use crate::grid;
 use crate::store::Selection;
@@ -182,7 +182,6 @@ impl App {
             "right" => self.align(HAlign::Right, tx),
             "auto" => self.format(Format::Auto, tx),
             "number" => self.format(Format::Number, tx),
-            "currency" => self.format(Format::Currency, tx),
             "percent" => self.format(Format::Percent, tx),
             "date" => self.format(Format::Date, tx),
             "text" => self.format(Format::Text, tx),
@@ -231,7 +230,10 @@ impl App {
                 Some((way @ ("sort-up" | "sort-down"), Ok(col))) => {
                     self.sort(col, way == "sort-down", tx);
                 }
-                _ => return false,
+                _ => match id.strip_prefix("currency:").and_then(Currency::from_code) {
+                    Some(c) => self.format(Format::Currency(c), tx),
+                    None => return false,
+                },
             },
         }
         true
@@ -610,10 +612,18 @@ pub fn cell_menu(app: &App) -> PopupMenu {
 pub fn format_menu(app: &App) -> PopupMenu {
     let now = app.shown_format();
     let item = |id: &str, title: &str, f: Format| PopupItem::new(id, title).checked(now == f);
+    let currencies = Currency::ALL.map(|c| {
+        let title = format!("{} ({})", c.name(), c.symbol());
+        item(
+            &format!("currency:{}", c.code()),
+            &title,
+            Format::Currency(c),
+        )
+    });
     PopupMenu::new()
         .item(item("auto", "Automatic", Format::Auto))
         .item(item("number", "Number", Format::Number))
-        .item(item("currency", "Currency", Format::Currency))
+        .submenu("Currency", PopupMenu::new().items(currencies))
         .item(item("percent", "Percent", Format::Percent))
         .item(item("date", "Date", Format::Date))
         .item(item("text", "Plain Text", Format::Text))

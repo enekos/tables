@@ -265,6 +265,19 @@ fn typed_text_becomes_the_value_it_looks_like() {
     for (input, want) in [
         ("$1,200", "$1,200.00"),
         ("-$5.5", "-$5.50"),
+        ("€1,200", "€1,200.00"),
+        ("1,200 €", "€1,200.00"),
+        ("-5€", "-€5.00"),
+        ("£-5.5", "-£5.50"),
+        ("¥1500", "¥1,500"),
+        ("CA$5", "CA$5.00"),
+        ("5 CA$", "CA$5.00"),
+        ("5 A$", "A$5.00"),
+        ("CHF 5.5", "CHF 5.50"),
+        ("-5.5 CHF", "-CHF 5.50"),
+        ("€", "€"),
+        ("€5%", "€5%"),
+        ("$5 €", "$5 €"),
         ("12.5%", "12.5%"),
         ("1,234.5", "1,234.5"),
         ("007", "7"),
@@ -326,6 +339,74 @@ fn results_take_the_format_of_what_they_total() {
     assert_eq!(shown(&s, "A6"), "2");
     assert_eq!(shown(&s, "B2"), "Jan 1, 2027");
     assert_eq!(shown(&s, "B3"), "7");
+}
+
+#[test]
+fn results_keep_a_currency_only_when_their_inputs_share_it() {
+    let s = sheet(&[
+        ("A1", "€10"),
+        ("A2", "€30"),
+        ("A3", "$5"),
+        ("B1", "=SUM(A1:A2)"),
+        ("B2", "=A1*3"),
+        ("B3", "=2*A1"),
+        ("B4", "=A1/A2"),
+        ("B5", "=SUM(A1:A3)"),
+        ("B6", "=A1+A3"),
+        ("B7", "=A1/A3"),
+        ("B8", "=SUMPRODUCT(A1:A2,A1:A2)"),
+        ("B9", "=PV(0,2,-A1)"),
+    ]);
+    for (p, want) in [
+        ("B1", "€40.00"),
+        ("B2", "€30.00"),
+        ("B3", "€20.00"),
+        ("B4", "0.3333333333"),
+        ("B5", "45"),
+        ("B6", "15"),
+        ("B7", "2"),
+        ("B8", "€1,000.00"),
+        ("B9", "€20.00"),
+    ] {
+        assert_eq!(shown(&s, p), want, "{p}");
+    }
+    let c = calc(&s);
+    let euros = Format::Currency(Currency::Eur);
+    assert_eq!(c.summary(rect("A1:A2")).format, euros);
+    assert_eq!(c.summary(rect("A1:A3")).format, Format::Number);
+}
+
+#[test]
+fn typing_another_currency_over_an_amount_changes_its_currency() {
+    let mut s = sheet(&[("A1", "$10")]);
+    s.enter(pos("A1"), "€10");
+    assert_eq!(shown(&s, "A1"), "€10.00");
+    s.enter(pos("A1"), "20");
+    assert_eq!(shown(&s, "A1"), "€20.00", "a bare number keeps it");
+}
+
+#[test]
+fn an_amount_saved_before_its_currency_was_known_keeps_its_symbol() {
+    let mut s = Sheet::default();
+    s.put(
+        pos("A1"),
+        Cell {
+            input: "€12".into(),
+            style: Style::default(),
+        },
+    );
+    assert_eq!(shown(&s, "A1"), "€12.00");
+}
+
+#[test]
+fn formats_are_saved_by_name() {
+    for f in Format::all() {
+        let json = serde_json::to_string(&f).unwrap();
+        assert_eq!(serde_json::from_str::<Format>(&json).unwrap(), f);
+    }
+    let dollars = Format::Currency(Currency::Usd);
+    assert_eq!(serde_json::to_string(&dollars).unwrap(), "\"Currency\"");
+    assert!(serde_json::from_str::<Format>("\"Currency XYZ\"").is_err());
 }
 
 #[test]

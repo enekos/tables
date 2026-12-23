@@ -136,7 +136,6 @@ impl Env<'_> {
     /// The format a formula's result takes from the cells it reads: a sum of dollars is dollars.
     pub fn format_of(&self, e: &Expr) -> Format {
         use Format::{Auto, Currency, Date, Percent, Text};
-        let or = |a: Format, b: Format| if a == Auto { b } else { a };
         match e {
             Expr::Ref(r) => self.range_format(r.rect()),
             Expr::Neg(a) | Expr::Plus(a) => self.format_of(a),
@@ -145,12 +144,14 @@ impl Env<'_> {
                 let (a, b) = (self.format_of(a), self.format_of(b));
                 match op {
                     Op::Sub if a == Date && b == Date => Auto,
-                    Op::Add | Op::Sub => or(a, b),
-                    Op::Mul if a == Currency || b == Currency => Currency,
+                    Op::Add | Op::Sub => a.and(b),
+                    Op::Mul if matches!(b, Currency(_)) && !matches!(a, Currency(_)) => b,
+                    Op::Mul if matches!(a, Currency(_)) => a.and(b),
                     Op::Mul if a == Percent => b,
                     Op::Mul if b == Percent => a,
-                    Op::Mul => or(a, b),
+                    Op::Mul => a.and(b),
                     Op::Div if a == b => Auto,
+                    Op::Div if matches!((a, b), (Currency(_), Currency(_))) => Auto,
                     Op::Div | Op::Pow => a,
                     _ => Auto,
                 }
@@ -161,8 +162,13 @@ impl Env<'_> {
                         .take(to)
                         .skip(from)
                         .map(|a| self.format_of(a))
-                        .find(|f| *f != Auto)
-                        .unwrap_or(Auto)
+                        .fold(Auto, Format::and)
+                };
+                let money = || {
+                    args.iter()
+                        .map(|a| self.format_of(a))
+                        .filter(|f| matches!(f, Currency(_)))
+                        .reduce(Format::and)
                 };
                 match name.as_str() {
                     "SUM" | "AVERAGE" | "MIN" | "MAX" | "MEDIAN" | "MODE" | "IFERROR" | "IFNA" => {
@@ -172,14 +178,7 @@ impl Env<'_> {
                     | "ABS" | "LARGE" | "SMALL" | "STDEV" | "SUMIFS" | "AVERAGEIFS" | "MINIFS"
                     | "MAXIFS" | "INDEX" => first(0, 1),
                     "SUMIF" | "AVERAGEIF" => first(if args.len() > 2 { 2 } else { 0 }, args.len()),
-                    "SUMPRODUCT" if first(0, args.len()) != Auto => {
-                        let all: Vec<_> = args.iter().map(|a| self.format_of(a)).collect();
-                        if all.contains(&Currency) {
-                            Currency
-                        } else {
-                            Auto
-                        }
-                    }
+                    "SUMPRODUCT" => money().unwrap_or(Auto),
                     "IF" => first(1, 3),
                     "CHOOSE" | "IFS" => first(1, 2),
                     "XLOOKUP" => first(2, 3),
@@ -195,7 +194,7 @@ impl Env<'_> {
                         _ => Auto,
                     },
                     "TODAY" | "NOW" | "DATE" | "EDATE" | "EOMONTH" => Date,
-                    "PMT" | "FV" | "PV" | "NPV" => Currency,
+                    "PMT" | "FV" | "PV" | "NPV" => money().unwrap_or(Currency(Default::default())),
                     _ => Auto,
                 }
             }
@@ -204,15 +203,14 @@ impl Env<'_> {
         .pipe(|f| if f == Text { Auto } else { f })
     }
 
-    /// The first format found near the top of a range, which is enough for a column of like values.
+    /// The format of the numbers near the top of a range, which is enough for a column of like values.
     fn range_format(&self, r: Rect) -> Format {
         self.filled(r)
             .take(8)
             .filter_map(|(p, _)| self.values.get(&p))
             .filter(|c| matches!(c.value, Value::Num(_)))
             .map(|c| c.format)
-            .find(|f| *f != Format::Auto)
-            .unwrap_or_default()
+            .fold(Format::Auto, Format::and)
     }
 }
 
